@@ -1,6 +1,12 @@
 from typing import Dict, Union
 from data import blooms
-from data.follows import follow, get_followed_usernames, get_inverse_followed_usernames
+from data.blooms import add_rebloom
+from data.follows import (
+    follow,
+    get_followed_usernames,
+    get_inverse_followed_usernames,
+    unfollow,
+)
 from data.users import (
     UserRegistrationError,
     get_suggested_follows,
@@ -18,6 +24,7 @@ from flask_jwt_extended import (
 from datetime import timedelta
 
 MINIMUM_PASSWORD_LENGTH = 5
+MAXIMUM_BLOOM_LENGTH = 280
 
 
 def login():
@@ -151,20 +158,66 @@ def do_follow():
 
 
 @jwt_required()
+def do_unfollow(username):
+    unfollow_user = get_user(username)
+    if unfollow_user is None:
+        return make_response(
+            (f"Cannot unfollow {username} - user does not exist", 404)
+        )
+
+    current_user = get_current_user()
+    unfollow(current_user, unfollow_user)
+    return jsonify(
+        {
+            "success": True,
+        }
+    )
+
+
+@jwt_required()
 def send_bloom():
     type_check_error = verify_request_fields({"content": str})
     if type_check_error is not None:
         return type_check_error
 
-    user = get_current_user()
+    content = request.json["content"]
 
-    blooms.add_bloom(sender=user, content=request.json["content"])
+    if len(content) > MAXIMUM_BLOOM_LENGTH:
+        return make_response(
+            {
+                "success": False,
+                "message": f"Blooms must be {MAXIMUM_BLOOM_LENGTH} characters or fewer",
+            },
+            400,
+        )
+
+    user = get_current_user()
+    blooms.add_bloom(sender=user, content=content)
 
     return jsonify(
         {
             "success": True,
         }
     )
+
+
+@jwt_required()
+def do_rebloom(bloom_id_str):
+    try:
+        bloom_id = int(bloom_id_str)
+    except ValueError:
+        return make_response(("Invalid bloom id", 400))
+
+    try:
+        rebloom = add_rebloom(sender=get_current_user(), bloom_id=bloom_id)
+    except ValueError as error:
+        return make_response(
+            ({"success": False, "message": str(error)}, 400)
+        )
+
+    if rebloom is None:
+        return make_response(("Bloom not found", 404))
+    return jsonify({"success": True})
 
 
 def get_bloom(id_str):
